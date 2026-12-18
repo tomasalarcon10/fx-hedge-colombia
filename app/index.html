@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Pesos or dollars? Minimum-variance mix for a Colombian portfolio</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly.min.js"></script>
+<style>
+body{margin:0;font-family:Calibri,Carlito,Arial,sans-serif;color:#1F2430;background:#F6F7F9}
+header{background:#1F2430;color:#fff;padding:18px 28px}header h1{margin:0;font-size:26px}header p{margin:6px 0 0;color:#C9CFDA;font-size:15px}
+main{max-width:1320px;margin:0 auto;padding:18px 24px}
+.ctl{display:flex;gap:24px;flex-wrap:wrap;align-items:end;background:#fff;border:1px solid #E3E7EE;border-radius:10px;padding:14px 18px}
+.ctl label{font-size:13px;color:#5B6475;display:flex;flex-direction:column;gap:4px}.ctl span{white-space:nowrap}select,input{font:inherit;font-size:15px}
+.chk{display:flex;gap:12px;flex-wrap:wrap;font-size:14px}.chk label{flex-direction:row;align-items:center;color:#1F2430}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;margin-top:14px}
+.card{background:#fff;border:1px solid #E3E7EE;border-radius:10px;padding:10px 14px}
+h3{margin:4px 0 8px;font-size:17px}table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:6px 9px;border-bottom:1px solid #E3E7EE;text-align:right}th:first-child,td:first-child{text-align:left}th{color:#5B6475;font-weight:600}
+.big{font-size:28px;font-weight:700}.foot{font-size:12px;color:#5B6475;margin-top:6px}.hi{background:#FBEFE3}
+</style></head><body>
+<header><h1>Pesos or dollars? The minimum-variance mix for a Colombian investor</h1>
+<p>Five years of daily returns measured in pesos: the official TRM, the 10-year TES, Ecopetrol, Bancolombia and US ETFs. Panic = VIX at or above 25.</p></header>
+<main>
+<div class="ctl">
+<label>Days used<select id="c_reg"><option value="all">All days</option><option value="calm">Calm (VIX &lt; 25)</option><option value="panic">Panic (VIX ≥ 25)</option></select></label>
+<label>Asset vs the dollar<select id="c_asset"></select></label>
+<label><span>Rolling window: <b id="l_w"></b> days</span><input id="c_w" type="range" min="20" max="250" step="5" value="60"></label>
+<label>Portfolio candidates (2 to 4)<div class="chk" id="c_set"></div></label>
+</div>
+<div class="grid">
+<div class="card"><div id="roll" style="height:330px"></div></div>
+<div class="card"><h3>Joint probability of daily moves (terciles)</h3><table id="joint"></table>
+<div class="foot" id="cond"></div></div>
+<div class="card"><div id="front" style="height:360px"></div></div>
+<div class="card"><h3>Minimum-variance weights</h3><div class="big" id="k_vol"></div><table id="wts"></table>
+<div class="foot">Long-only: exact search over every mix in 1-point steps. With short sales: w = Σ⁻¹1 / 1ᵀΣ⁻¹1. Volatility is annualized (×√252).</div></div>
+</div>
+</main>
+<script>
+/*PORT_JS*/
+/*APP_DATA*/
+const $ = id => document.getElementById(id), K = DATA.keys, N = DATA.names;
+K.filter(k => k !== "usd").forEach(k => $("c_asset").add(new Option(N[k], k)));
+const DEF = ["tes", "cib", "usd", "spy"];
+K.forEach(k => { const l = document.createElement("label"); l.innerHTML = `<input type="checkbox" value="${k}" ${DEF.includes(k) ? "checked" : ""}> ${N[k]}`; $("c_set").appendChild(l); });
+const col = k => DATA.R.map(r => r[K.indexOf(k)]);
+const pct = x => (x * 100).toFixed(1) + "%";
+function mask(reg) { return DATA.vix.map(v => reg === "all" ? true : reg === "panic" ? v >= DATA.vix_panic : v < DATA.vix_panic); }
+function render() {
+  const reg = $("c_reg").value, a = $("c_asset").value, w = +$("c_w").value; $("l_w").textContent = w;
+  const msk = mask(reg), usd = col("usd"), x = col(a);
+  const r = PORT.rolling(usd, x, w);
+  const shapes = []; let s0 = null;
+  DATA.vix.forEach((v, i) => { const p = v >= DATA.vix_panic; if (p && s0 === null) s0 = i; if ((!p || i === DATA.vix.length - 1) && s0 !== null) { shapes.push({type: "rect", xref: "x", yref: "paper", x0: DATA.dates[s0], x1: DATA.dates[i], y0: 0, y1: 1, fillcolor: "#B3412E", opacity: 0.08, line: {width: 0}}); s0 = null; } });
+  Plotly.react("roll", [{x: DATA.dates, y: r, mode: "lines", line: {color: "#00798C", width: 2}, name: "corr"}],
+    {margin: {l: 50, r: 15, t: 40, b: 30}, font: {family: "Calibri, Carlito, Arial"}, title: {text: `${w}-day correlation: dollar vs ${N[a]} (red = panic)`, font: {size: 16}},
+     yaxis: {range: [-1, 1], gridcolor: "#E3E7EE", zerolinecolor: "#9AA3B2"}, xaxis: {gridcolor: "#E3E7EE"}, shapes, showlegend: false}, {displayModeBar: false, responsive: true});
+  const u = usd.filter((_, i) => msk[i]), v = x.filter((_, i) => msk[i]), t = PORT.joint(u, v), [x2, pv] = PORT.chi2(t, u.length);
+  const lab = ["Down", "Flat", "Up"], ra = t.map(q => q[0] + q[1] + q[2]), cb = [0, 1, 2].map(j => t[0][j] + t[1][j] + t[2][j]);
+  $("joint").innerHTML = `<tr><th>Dollar \\ ${N[a]}</th>${lab.map(l => `<th>${l}</th>`).join("")}<th>Marginal</th></tr>` +
+    t.map((q, i) => `<tr><td>${lab[i]}</td>${q.map((p, j) => `<td class="${i === 2 && j === 0 ? "hi" : ""}">${pct(p)}</td>`).join("")}<td>${pct(ra[i])}</td></tr>`).join("") +
+    `<tr><td>Marginal</td>${cb.map(p => `<td>${pct(p)}</td>`).join("")}<td>100%</td></tr>`;
+  $("cond").innerHTML = `P(${N[a]} down | dollar up) = <b>${pct(t[2][0] / ra[2])}</b> (33.3% if independent). χ² = ${x2.toFixed(1)} with 4 df, p = ${pv.toExponential(2)}; ${u.length} days.`;
+  const sel = [...document.querySelectorAll("#c_set input:checked")].map(e => e.value).slice(0, 4);
+  if (sel.length < 2) return;
+  const Rs = DATA.R.filter((_, i) => msk[i]).map(r0 => sel.map(k => r0[K.indexOf(k)]));
+  const S = PORT.cov(Rs).map(q => q.map(z => z * 252)), mu = sel.map((_, j) => Rs.reduce((s, q) => s + q[j], 0) / Rs.length * 252);
+  const [wl, vl] = PORT.minvarLong(S), wu = PORT.minvarUnc(S);
+  $("k_vol").textContent = `${pct(Math.sqrt(vl))} a year at the minimum`;
+  $("wts").innerHTML = `<tr><th>Asset</th><th>Long-only</th><th>With short sales</th><th>Volatility alone</th></tr>` + sel.map((k, j) => `<tr><td>${N[k]}</td><td>${pct(wl[j])}</td><td>${pct(wu[j])}</td><td>${pct(Math.sqrt(S[j][j]))}</td></tr>`).join("");
+  const fr = PORT.frontier(S, mu);
+  Plotly.react("front", [
+    {x: fr.map(p => p[1] * 100), y: fr.map(p => p[0] * 100), mode: "lines+markers", line: {color: "#00798C", width: 2}, marker: {size: 5}, name: "Long-only frontier", text: fr.map(p => sel.map((k, j) => `${k} ${pct(p[2][j])}`).join("<br>")), hoverinfo: "text"},
+    {x: sel.map((_, j) => Math.sqrt(S[j][j]) * 100), y: mu.map(z => z * 100), mode: "markers+text", text: sel.map(k => k.toUpperCase()), textposition: "top center", marker: {size: 10, color: "#D9822B"}, name: "Single assets"},
+    {x: [Math.sqrt(vl) * 100], y: [wl.reduce((s, z, j) => s + z * mu[j], 0) * 100], mode: "markers", marker: {size: 14, color: "#B3412E", symbol: "star"}, name: "Minimum variance"}],
+    {margin: {l: 55, r: 15, t: 40, b: 45}, font: {family: "Calibri, Carlito, Arial"}, title: {text: "Mean-variance frontier in pesos (long-only)", font: {size: 16}},
+     xaxis: {title: "Volatility (% a year)", gridcolor: "#E3E7EE"}, yaxis: {title: "Mean return (% a year)", gridcolor: "#E3E7EE"}, legend: {orientation: "h", y: -0.25}}, {displayModeBar: false, responsive: true});
+}
+["c_reg", "c_asset", "c_w"].forEach(k => $(k).addEventListener("input", render));
+$("c_set").addEventListener("change", render);
+render();
+</script></body></html>
